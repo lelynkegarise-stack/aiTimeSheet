@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ruritan Volunteer Tracker</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen">
+
+  <!-- Header -->
+  <header class="bg-blue-900 text-white shadow">
+    <div class="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-xl font-bold tracking-tight">Ruritan Volunteer Tracker</h1>
+        <p class="text-xs text-blue-200">AI Timesheet Scanner • Multi-Year Archive • Q1–Q4 Summary</p>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <label class="text-xs text-blue-200 flex items-center gap-1.5 bg-blue-950/60 px-2.5 py-1.5 rounded-lg border border-blue-700">
+          <span>Year:</span>
+          <select id="yearSelect" onchange="changeActiveYear(this.value)" class="bg-transparent text-white font-semibold focus:outline-none">
+          </select>
+        </label>
+        <button onclick="openAddYearModal()" class="bg-blue-800 hover:bg-blue-700 text-sm px-3 py-1.5 rounded-lg font-medium border border-blue-600">
+          + Add Year
+        </button>
+        <button onclick="exportCSV()" class="bg-blue-700 hover:bg-blue-600 text-sm px-3 py-1.5 rounded-lg font-medium">
+          Export CSV
+        </button>
+        <button onclick="toggleApiModal(true)" class="bg-amber-500 hover:bg-amber-400 text-slate-900 text-sm px-3 py-1.5 rounded-lg font-semibold">
+          API Key
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
+
+    <!-- AI Photo Scanner Card -->
+    <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+      <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
+        <div>
+          <h2 class="text-lg font-semibold">Scan Paper Timesheet (<span id="scannerYearLabel">2026</span>)</h2>
+          <p class="text-sm text-slate-500">Upload or snap a photo of a handwritten sign-in sheet to auto-fill entries for the selected year.</p>
+        </div>
+        <label class="cursor-pointer bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2">
+          <span>Choose / Take Photo</span>
+          <input id="photoInput" type="file" accept="image/*" capture="environment" class="hidden" onchange="handleImageUpload(event)" />
+        </label>
+      </div>
+
+      <div id="scannerStatus" class="hidden text-sm rounded-lg p-3 mb-4"></div>
+
+      <!-- Review Table (Human-in-the-loop before saving) -->
+      <div id="reviewContainer" class="hidden space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h3 class="font-semibold text-sm text-slate-700">Review Scanned Rows (yellow = check value)</h3>
+          <div class="flex gap-2">
+            <button onclick="addBlankReviewRow()" class="text-xs px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-100">+ Add Row</button>
+            <button onclick="cancelReview()" class="text-xs px-3 py-1.5 rounded border border-slate-300 hover:bg-slate-100">Cancel</button>
+            <button onclick="saveReviewedRows()" class="text-xs px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-semibold">Save to Log</button>
+          </div>
+        </div>
+        <div class="grid md:grid-cols-3 gap-4 items-start">
+          <div class="md:col-span-1">
+            <img id="previewImg" class="w-full rounded-lg border border-slate-200 max-h-80 object-contain bg-slate-100" alt="Timesheet preview" />
+          </div>
+          <div class="md:col-span-2 overflow-x-auto">
+            <table class="w-full text-sm border-collapse">
+              <thead>
+                <tr class="bg-slate-100 text-left text-xs uppercase text-slate-600">
+                  <th class="p-2">Date</th>
+                  <th class="p-2">Event</th>
+                  <th class="p-2">Volunteer Name</th>
+                  <th class="p-2">Start</th>
+                  <th class="p-2">End</th>
+                  <th class="p-2">Hours</th>
+                  <th class="p-2"></th>
+                </tr>
+              </thead>
+              <tbody id="reviewBody" class="divide-y divide-slate-200"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Quarterly Summary Cards -->
+    <section class="grid grid-cols-2 md:grid-cols-5 gap-3" id="quarterCards"></section>
+
+    <!-- Tabs -->
+    <div class="flex flex-wrap border-b border-slate-200 gap-4">
+      <button id="tabLog" onclick="switchTab('log')" class="pb-2 text-sm font-semibold border-b-2 border-blue-600 text-blue-600">Volunteer Log</button>
+      <button id="tabLeaderboard" onclick="switchTab('leaderboard')" class="pb-2 text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700">Volunteer Totals</button>
+      <button id="tabEvents" onclick="switchTab('events')" class="pb-2 text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700">Event Summary</button>
+      <button id="tabYears" onclick="switchTab('years')" class="pb-2 text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700">Years Archive</button>
+    </div>
+
+    <!-- Search & Manual Add (hidden on Years Archive tab) -->
+    <div id="filterToolbar" class="flex flex-wrap items-center justify-between gap-3">
+      <input id="searchInput" type="text" oninput="renderAll()" placeholder="Search volunteer, event, or date..."
+             class="w-full sm:w-72 px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      <button onclick="openManualEntry()" class="bg-slate-800 hover:bg-slate-700 text-white text-sm px-4 py-2 rounded-lg font-medium">
+        + Manual Entry
+      </button>
+    </div>
+
+    <!-- Tab Panels -->
+    <section id="panelLog" class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
+      <table class="w-full text-sm border-collapse">
+        <thead>
+          <tr class="bg-slate-100 text-left text-xs uppercase text-slate-600">
+            <th class="p-3">Date</th>
+            <th class="p-3">Event</th>
+            <th class="p-3">Volunteer</th>
+            <th class="p-3">Start</th>
+            <th class="p-3">End</th>
+            <th class="p-3 text-right">Hours</th>
+            <th class="p-3 text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody id="logTableBody" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </section>
+
+    <section id="panelLeaderboard" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
+      <table class="w-full text-sm border-collapse">
+        <thead>
+          <tr class="bg-slate-100 text-left text-xs uppercase text-slate-600">
+            <th class="p-3">Volunteer Name</th>
+            <th class="p-3 text-right">Q1</th>
+            <th class="p-3 text-right">Q2</th>
+            <th class="p-3 text-right">Q3</th>
+            <th class="p-3 text-right">Q4</th>
+            <th class="p-3 text-right font-bold">Total Hours</th>
+          </tr>
+        </thead>
+        <tbody id="leaderboardBody" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </section>
+
+    <section id="panelEvents" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
+      <table class="w-full text-sm border-collapse">
+        <thead>
+          <tr class="bg-slate-100 text-left text-xs uppercase text-slate-600">
+            <th class="p-3">Event</th>
+            <th class="p-3 text-right">Shifts Logged</th>
+            <th class="p-3 text-right font-bold">Total Hours</th>
+          </tr>
+        </thead>
+        <tbody id="eventsBody" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </section>
+
+    <!-- Years Archive Tab Panel -->
+    <section id="panelYears" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
+      <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="font-semibold text-base">All Years Archive</h3>
+          <p class="text-xs text-slate-500">Compare past and current years or switch the active year view.</p>
+        </div>
+        <button onclick="openAddYearModal()" class="bg-blue-600 hover:bg-blue-700 text-white text-xs px-3 py-1.5 rounded-lg font-semibold">
+          + Add Another Year
+        </button>
+      </div>
+      <table class="w-full text-sm border-collapse">
+        <thead>
+          <tr class="bg-slate-100 text-left text-xs uppercase text-slate-600">
+            <th class="p-3">Year</th>
+            <th class="p-3 text-right">Entries</th>
+            <th class="p-3 text-right">Active Volunteers</th>
+            <th class="p-3 text-right font-bold">Total Hours</th>
+            <th class="p-3 text-right">Action</th>
+          </tr>
+        </thead>
+        <tbody id="yearsArchiveBody" class="divide-y divide-slate-100"></tbody>
+      </table>
+    </section>
+  </main>
+
+  <!-- API Key Modal -->
+  <div id="apiModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-md w-full p-5 shadow-xl space-y-4">
+      <h3 class="text-lg font-bold">Gemini API Key</h3>
+      <p class="text-xs text-slate-600">
+        Your key is stored <strong>only in your browser</strong> (never sent to GitHub). Get a free key from Google AI Studio.
+      </p>
+      <input id="apiKeyInput" type="password" placeholder="AIza..."
+             class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      <div class="flex justify-end gap-2">
+        <button onclick="toggleApiModal(false)" class="px-3 py-1.5 text-sm rounded-lg border border-slate-300">Close</button>
+        <button onclick="saveApiKey()" class="px-4 py-1.5 text-sm rounded-lg bg-blue-600 text-white font-semibold">Save Key</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Add Year Modal -->
+  <div id="addYearModal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-xl max-w-sm w-full p-5 shadow-xl space-y-4">
+      <h3 class="text-lg font-bold">Add a Year</h3>
+      <p class="text-xs text-slate-600">
+        Enter a 4-digit year (for example, <code class="bg-slate-100 px-1 rounded">2025</code> or <code class="bg-slate-100 px-1 rounded">2024</code>) to start logging or viewing past records.
+      </p>
+      <input id="newYearInput" type="number" min="2000" max="2100" placeholder="2025"
+             class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
+      <div id="addYearError" class="hidden text-xs text-red-600"></div>
+      <div class="flex justify-end gap-2">
+        <button onclick="closeAddYearModal()" class="px-3 py-1.5 text-sm rounded-lg border border-slate-300">Cancel</button>
+        <button onclick="confirmAddYear()" class="px-4 py-1.5 text-sm rounded-lg bg-blue-600 text-white font-semibold">Add & Switch</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Datalist for known volunteer names -->
+  <datalist id="rosterList"></datalist>
+
+  <script>
+    const ROSTER = [
+      "Amber Kegarise", "Amber Rhodes", "Amy Kapulka", "Amy Kegarise", "Beth Ferree",
+      "Blaine Smith", "Bob Kegarise", "Brad Kegarise", "Brittany Michael", "Carmel Llewellyn",
+      "Catherine Bolin", "Chasity Long", "Cindy Moats", "CJ Long", "Dakota Overcash",
+      "Dean Baker", "Dick Moats", "Erin Black", "Gene Mumma", "Greg McCauley",
+      "Heather Dickinson", "Henley Wilcox", "Jason W.", "Jessica Wilcox", "Joe Perez",
+      "John Bolin", "Jonathan Howard", "Jordyn Moats", "Karen Hamilton", "Kris Perez",
+      "Kristi Davidson", "Lance Shank", "Laurie Baker", "Lelyn Kegarise", "Linda Artz",
+      "Lisa Benner", "Lynn Nicewarner", "Mark", "Mary Patton", "Max Larkin",
+      "Megan Overcash", "Michael Benner", "Michael Goldberg", "Michael Gordon", "Mikey Benner",
+      "Nadine Green", "Pam Shank", "Pat Shank", "Rhonda Ramsey", "Rob Ferree",
+      "Robin McCauley", "Robin Spickler", "Sandy Izer", "Scott Hamilton", "Shawn Helman",
+      "Sonsee Nicewarner", "Steven Rhodes", "Terri Mumma", "Terry Gross", "Todd Bowman",
+      "Tracey Bowman", "Wade Clemm"
+    ];
+
+    const STORAGE_KEY = "ruritan_entries_by_year_v1";
+    const LEGACY_STORAGE_KEY = "ruritan_2026_entries_v1";
+    const YEARS_KEY = "ruritan_tracked_years_v1";
+    const ACTIVE_YEAR_KEY = "ruritan_active_year_v1";
+    const API_KEY_STORAGE = "ruritan_gemini_api_key";
+
+    const SAMPLE_DATA_BY_YEAR = {
+      "2026": [
+        { id: 1, date: "2026-01-14", event: "Setting up for meeting", name: "Chasity Long", start: "16:00", end: "17:30", hours: 1.50 },
+        { id: 2, date: "2026-01-14", event: "Setting up for meeting", name: "Lelyn Kegarise", start: "15:00", end: "17:30", hours: 2.50 },
+        { id: 3, date: "2026-01-14", event: "Setting up for meeting", name: "Amy Kegarise", start: "15:00", end: "17:30", hours: 2.50 },
+        { id: 4, date: "2026-01-24", event: "Floyd Davis Sale", name: "Dean Baker", start: "06:00", end: "13:20", hours: 7.33 },
+        { id: 5, date: "2026-02-13", event: "Bingo", name: "Brad Kegarise", start: "15:00", end: "22:00", hours: 7.00 },
+        { id: 6, date: "2026-06-20", event: "Carnival", name: "Amy Kegarise", start: "09:00", end: "23:30", hours: 14.50 }
+      ],
+      "2025": []
+    };
+
+    function loadInitialData() {
+      let byYear = JSON.parse(localStorage.getItem(STORAGE_KEY));
+      if (!byYear) {
+        const legacy2026 = JSON.parse(localStorage.getItem(LEGACY_STORAGE_KEY));
+        byYear = {
+          ...SAMPLE_DATA_BY_YEAR,
+          ...(Array.isArray(legacy2026) ? { "2026": legacy2026 } : {})
+        };
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(byYear));
+      }
+
+      const savedYears = JSON.parse(localStorage.getItem(YEARS_KEY)) || [];
+      const yearSet = new Set(["2026", "2025", ...savedYears, ...Object.keys(byYear)]);
+      const years = Array.from(yearSet).sort((a, b) => Number(b) - Number(a));
+      localStorage.setItem(YEARS_KEY, JSON.stringify(years));
+
+      const savedActive = localStorage.getItem(ACTIVE_YEAR_KEY);
+      const activeYear = years.includes(savedActive) ? savedActive : "2026";
+      localStorage.setItem(ACTIVE_YEAR_KEY, activeYear);
+
+      return { byYear, years, activeYear };
+    }
+
+    let { byYear, years, activeYear } = loadInitialData();
+    let reviewedRows = [];
+    let currentTab = "log";
+
+    const datalist = document.getElementById("rosterList");
+    ROSTER.forEach(n => {
+      const opt = document.createElement("option");
+      opt.value = n;
+      datalist.appendChild(opt);
+    });
+
+    function getYearEntries(yr = activeYear) {
+      if (!Array.isArray(byYear[yr])) byYear[yr] = [];
+      return byYear[yr];
+    }
+
+    function saveState() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(byYear));
+      localStorage.setItem(YEARS_KEY, JSON.stringify(years));
+      localStorage.setItem(ACTIVE_YEAR_KEY, activeYear);
+      renderYearSelect();
+      renderAll();
+    }
+
+    function renderYearSelect() {
+      const select = document.getElementById("yearSelect");
+      select.innerHTML = years.map(yr =>
+        `<option value="${yr}" ${yr === activeYear ? "selected" : ""}>${yr}</option>`
+      ).join("");
+      document.getElementById("scannerYearLabel").textContent = activeYear;
+    }
+
+    function changeActiveYear(yr) {
+      if (!years.includes(yr)) return;
+      activeYear = yr;
+      localStorage.setItem(ACTIVE_YEAR_KEY, activeYear);
+      cancelReview();
+      renderYearSelect();
+      renderAll();
+    }
+
+    function openAddYearModal() {
+      document.getElementById("newYearInput").value = "";
+      document.getElementById("addYearError").classList.add("hidden");
+      document.getElementById("addYearModal").classList.remove("hidden");
+      document.getElementById("newYearInput").focus();
+    }
+
+    function closeAddYearModal() {
+      document.getElementById("addYearModal").classList.add("hidden");
+    }
+
+    function confirmAddYear() {
+      const raw = document.getElementById("newYearInput").value.trim();
+      const errEl = document.getElementById("addYearError");
+      if (!/^\d{4}$/.test(raw) || Number(raw) < 2000 || Number(raw) > 2100) {
+        errEl.textContent = "Please enter a valid 4-digit year (2000–2100).";
+        errEl.classList.remove("hidden");
+        return;
+      }
+      if (!years.includes(raw)) {
+        years.push(raw);
+        years.sort((a, b) => Number(b) - Number(a));
+      }
+      if (!byYear[raw]) {
+        byYear[raw] = [];
+      }
+      activeYear = raw;
+      closeAddYearModal();
+      saveState();
+    }
+
+    function calcHours(start, end) {
+      if (!start || !end) return 0;
+      const [sh, sm] = start.split(":").map(Number);
+      const [eh, em] = end.split(":").map(Number);
+      if (isNaN(sh) || isNaN(sm) || isNaN(eh) || isNaN(em)) return 0;
+      const diff = (eh * 60 + em) - (sh * 60 + sm);
+      return Number((diff / 60).toFixed(2));
+    }
+
+    function getQuarter(dateStr) {
+      if (!dateStr) return 0;
+      const month = Number(dateStr.split("-")[1]);
+      if (month >= 1 && month <= 3) return 1;
+      if (month >= 4 && month <= 6) return 2;
+      if (month >= 7 && month <= 9) return 3;
+      if (month >= 10 && month <= 12) return 4;
+      return 0;
+    }
+
+    // ---- Gemini API Modal ----
+    function toggleApiModal(show) {
+      document.getElementById("apiModal").classList.toggle("hidden", !show);
+      if (show) {
+        document.getElementById("apiKeyInput").value = localStorage.getItem(API_KEY_STORAGE) || "";
+      }
+    }
+
+    function saveApiKey() {
+      const key = document.getElementById("apiKeyInput").value.trim();
+      localStorage.setItem(API_KEY_STORAGE, key);
+      toggleApiModal(false);
+    }
+
+    // ---- AI Photo Scanner ----
+    async function handleImageUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const apiKey = localStorage.getItem(API_KEY_STORAGE);
+      if (!apiKey) {
+        toggleApiModal(true);
+        showStatus("Please enter your Gemini API key first, then re-upload the photo.", "error");
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = async (e) => {
+        const dataUrl = e.target.result;
+        document.getElementById("previewImg").src = dataUrl;
+        const base64Data = dataUrl.split(",")[1];
+        await extractTimesheetWithGemini(apiKey, base64Data, file.type || "image/jpeg");
+      };
+      reader.readAsDataURL(file);
+    }
+
+    async function extractTimesheetWithGemini(apiKey, base64Data, mimeType) {
+      showStatus(`Scanning timesheet for ${activeYear} with Gemini AI... please wait.`, "loading");
+      document.getElementById("reviewContainer").classList.add("hidden");
+
+      const prompt = `
+You are reading a photo of a volunteer sign-in timesheet for the Ruritan club (target year: ${activeYear}).
+Extract every volunteer row into a JSON array of objects with these exact keys:
+- "date": "YYYY-MM-DD" (default year to ${activeYear} if missing or unclear)
+- "event": string
+- "name": string (match closely to this roster when possible: ${ROSTER.join(", ")})
+- "start": "HH:MM" in 24-hour format (empty string if unreadable)
+- "end": "HH:MM" in 24-hour format (empty string if unreadable)
+
+Return ONLY a valid JSON array. No markdown, no extra text.
+`.trim();
+
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const response = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contents: [{
+              parts: [
+                { text: prompt },
+                { inline_data: { mime_type: mimeType, data: base64Data } }
+              ]
+            }],
+            generationConfig: { responseMimeType: "application/json" }
+          })
+        });
+
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error?.message || "API request failed");
+
+        const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text || "[]";
+        const parsed = JSON.parse(rawText);
+
+        reviewedRows = parsed.map(r => ({
+          date: r.date || `${activeYear}-01-01`,
+          event: r.event || "",
+          name: r.name || "",
+          start: r.start || "",
+          end: r.end || "",
+          hours: calcHours(r.start, r.end)
+        }));
+
+        renderReviewTable();
+        document.getElementById("reviewContainer").classList.remove("hidden");
+        showStatus(`Found ${reviewedRows.length} rows. Please verify any highlighted cells before saving to ${activeYear}.`, "success");
+      } catch (err) {
+        showStatus("Error scanning photo: " + err.message, "error");
+      }
+    }
+
+    function showStatus(msg, type) {
+      const el = document.getElementById("scannerStatus");
+      el.classList.remove("hidden", "bg-blue-50", "text-blue-800", "bg-emerald-50", "text-emerald-800", "bg-red-50", "text-red-800");
+      if (type === "loading") el.classList.add("bg-blue-50", "text-blue-800");
+      if (type === "success") el.classList.add("bg-emerald-50", "text-emerald-800");
+      if (type === "error") el.classList.add("bg-red-50", "text-red-800");
+      el.textContent = msg;
+    }
+
+    function renderReviewTable() {
+      const body = document.getElementById("reviewBody");
+      body.innerHTML = "";
+      reviewedRows.forEach((row, idx) => {
+        const badDate = !row.date || !row.date.startsWith(`${activeYear}-`);
+        const badHours = row.hours <= 0;
+        const unknownName = row.name && !ROSTER.includes(row.name);
+
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td class="p-1.5">
+            <input type="date" value="${row.date}" onchange="updateReview(${idx}, 'date', this.value)"
+                   class="w-32 px-1.5 py-1 border rounded ${badDate ? 'bg-amber-100 border-amber-400' : 'border-slate-300'}" />
+          </td>
+          <td class="p-1.5">
+            <input type="text" value="${row.event}" onchange="updateReview(${idx}, 'event', this.value)"
+                   class="w-36 px-1.5 py-1 border border-slate-300 rounded" />
+          </td>
+          <td class="p-1.5">
+            <input type="text" list="rosterList" value="${row.name}" onchange="updateReview(${idx}, 'name', this.value)"
+                   class="w-40 px-1.5 py-1 border rounded ${unknownName ? 'bg-amber-100 border-amber-400' : 'border-slate-300'}" />
+          </td>
+          <td class="p-1.5">
+            <input type="time" value="${row.start}" onchange="updateReview(${idx}, 'start', this.value)"
+                   class="w-24 px-1.5 py-1 border border-slate-300 rounded" />
+          </td>
+          <td class="p-1.5">
+            <input type="time" value="${row.end}" onchange="updateReview(${idx}, 'end', this.value)"
+                   class="w-24 px-1.5 py-1 border border-slate-300 rounded" />
+          </td>
+          <td class="p-1.5 font-semibold ${badHours ? 'text-red-600 bg-amber-100' : ''}">${row.hours.toFixed(2)}</td>
+          <td class="p-1.5">
+            <button onclick="reviewedRows.splice(${idx},1); renderReviewTable();" class="text-red-500 hover:underline text-xs">Remove</button>
+          </td>
+        `;
+        body.appendChild(tr);
+      });
+    }
+
+    function updateReview(idx, field, val) {
+      reviewedRows[idx][field] = val;
+      reviewedRows[idx].hours = calcHours(reviewedRows[idx].start, reviewedRows[idx].end);
+      renderReviewTable();
+    }
+
+    function addBlankReviewRow() {
+      reviewedRows.push({ date: `${activeYear}-01-01`, event: "", name: "", start: "", end: "", hours: 0 });
+      renderReviewTable();
+    }
+
+    function cancelReview() {
+      reviewedRows = [];
+      document.getElementById("reviewContainer").classList.add("hidden");
+      document.getElementById("scannerStatus").classList.add("hidden");
+      document.getElementById("photoInput").value = "";
+    }
+
+    function saveReviewedRows() {
+      reviewedRows.forEach(r => {
+        const hrs = calcHours(r.start, r.end);
+        const entryYear = (r.date && /^\d{4}/.test(r.date)) ? r.date.slice(0, 4) : activeYear;
+        if (!years.includes(entryYear)) {
+          years.push(entryYear);
+          years.sort((a, b) => Number(b) - Number(a));
+        }
+        if (!byYear[entryYear]) byYear[entryYear] = [];
+        byYear[entryYear].unshift({
+          ...r,
+          id: Date.now() + Math.random(),
+          hours: hrs
+        });
+      });
+      saveState();
+      cancelReview();
+    }
+
+    function openManualEntry() {
+      reviewedRows = [{ date: `${activeYear}-01-01`, event: "", name: "", start: "09:00", end: "12:00", hours: 3 }];
+      document.getElementById("previewImg").src = "";
+      renderReviewTable();
+      document.getElementById("reviewContainer").classList.remove("hidden");
+    }
+
+    // ---- Tabs & Rendering ----
+    function switchTab(tab) {
+      currentTab = tab;
+      ["log", "leaderboard", "events", "years"].forEach(t => {
+        const cap = t.charAt(0).toUpperCase() + t.slice(1);
+        document.getElementById(`panel${cap}`).classList.toggle("hidden", t !== tab);
+        const btn = document.getElementById(`tab${cap}`);
+        btn.classList.toggle("border-blue-600", t === tab);
+        btn.classList.toggle("text-blue-600", t === tab);
+        btn.classList.toggle("border-transparent", t !== tab);
+        btn.classList.toggle("text-slate-500", t !== tab);
+      });
+      document.getElementById("filterToolbar").classList.toggle("hidden", tab === "years");
+    }
+
+    function deleteEntry(id) {
+      byYear[activeYear] = getYearEntries(activeYear).filter(e => e.id !== id);
+      saveState();
+    }
+
+    function renderAll() {
+      const yearEntries = getYearEntries(activeYear);
+      const q = document.getElementById("searchInput").value.toLowerCase();
+      const filtered = yearEntries.filter(e =>
+        `${e.date} ${e.event} ${e.name}`.toLowerCase().includes(q)
+      );
+
+      // Quarter summary cards for active year
+      const qTotals = [0, 0, 0, 0];
+      let yearTotal = 0;
+      yearEntries.forEach(e => {
+        const hrs = Number(e.hours) || 0;
+        const qt = getQuarter(e.date);
+        if (qt >= 1 && qt <= 4) qTotals[qt - 1] += hrs;
+        yearTotal += hrs;
+      });
+      document.getElementById("quarterCards").innerHTML = [
+        { label: `Q1 (Jan–Mar)`, val: qTotals[0] },
+        { label: `Q2 (Apr–Jun)`, val: qTotals[1] },
+        { label: `Q3 (Jul–Sep)`, val: qTotals[2] },
+        { label: `Q4 (Oct–Dec)`, val: qTotals[3] },
+        { label: `${activeYear} Total`, val: yearTotal, dark: true }
+      ].map(c => `
+        <div class="${c.dark ? 'bg-blue-900 text-white' : 'bg-white border border-slate-200'} rounded-xl p-4 shadow-sm">
+          <div class="text-xs ${c.dark ? 'text-blue-200' : 'text-slate-500'}">${c.label}</div>
+          <div class="text-2xl font-bold mt-1">${c.val.toFixed(2)}</div>
+        </div>
+      `).join("");
+
+      // Log table
+      document.getElementById("logTableBody").innerHTML = filtered.length
+        ? filtered.map(e => `
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 whitespace-nowrap">${e.date}</td>
+            <td class="p-3">${e.event}</td>
+            <td class="p-3 font-medium">${e.name}</td>
+            <td class="p-3 whitespace-nowrap">${e.start}</td>
+            <td class="p-3 whitespace-nowrap">${e.end}</td>
+            <td class="p-3 text-right font-semibold">${Number(e.hours).toFixed(2)}</td>
+            <td class="p-3 text-right">
+              <button onclick="deleteEntry(${e.id})" class="text-xs text-red-500 hover:underline">Delete</button>
+            </td>
+          </tr>
+        `).join("")
+        : `<tr><td colspan="7" class="p-6 text-center text-slate-400">No entries logged for ${activeYear} yet.</td></tr>`;
+
+      // Leaderboard
+      const byVol = {};
+      filtered.forEach(e => {
+        if (!byVol[e.name]) byVol[e.name] = [0, 0, 0, 0, 0];
+        const qt = getQuarter(e.date);
+        const hrs = Number(e.hours) || 0;
+        if (qt >= 1 && qt <= 4) byVol[e.name][qt - 1] += hrs;
+        byVol[e.name][4] += hrs;
+      });
+      document.getElementById("leaderboardBody").innerHTML = Object.entries(byVol)
+        .sort((a, b) => b[1][4] - a[1][4])
+        .map(([name, t]) => `
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-medium">${name}</td>
+            <td class="p-3 text-right">${t[0].toFixed(2)}</td>
+            <td class="p-3 text-right">${t[1].toFixed(2)}</td>
+            <td class="p-3 text-right">${t[2].toFixed(2)}</td>
+            <td class="p-3 text-right">${t[3].toFixed(2)}</td>
+            <td class="p-3 text-right font-bold text-blue-900">${t[4].toFixed(2)}</td>
+          </tr>
+        `).join("");
+
+      // Event summary
+      const byEvt = {};
+      filtered.forEach(e => {
+        if (!byEvt[e.event]) byEvt[e.event] = { count: 0, hours: 0 };
+        byEvt[e.event].count += 1;
+        byEvt[e.event].hours += Number(e.hours) || 0;
+      });
+      document.getElementById("eventsBody").innerHTML = Object.entries(byEvt)
+        .sort((a, b) => b[1].hours - a[1].hours)
+        .map(([evt, d]) => `
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-medium">${evt}</td>
+            <td class="p-3 text-right">${d.count}</td>
+            <td class="p-3 text-right font-bold">${d.hours.toFixed(2)}</td>
+          </tr>
+        `).join("");
+
+      // Years Archive table
+      document.getElementById("yearsArchiveBody").innerHTML = years.map(yr => {
+        const list = getYearEntries(yr);
+        const totalHrs = list.reduce((sum, item) => sum + (Number(item.hours) || 0), 0);
+        const uniqueVols = new Set(list.map(item => item.name).filter(Boolean)).size;
+        const isCurrent = yr === activeYear;
+        return `
+          <tr class="hover:bg-slate-50 ${isCurrent ? 'bg-blue-50/50' : ''}">
+            <td class="p-3 font-bold">
+              ${yr}
+              ${isCurrent ? '<span class="ml-2 text-xs font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800">Active</span>' : ''}
+            </td>
+            <td class="p-3 text-right">${list.length}</td>
+            <td class="p-3 text-right">${uniqueVols}</td>
+            <td class="p-3 text-right font-bold text-blue-900">${totalHrs.toFixed(2)}</td>
+            <td class="p-3 text-right">
+              <button onclick="changeActiveYear('${yr}'); switchTab('log');"
+                      class="text-xs px-3 py-1 rounded-lg ${isCurrent ? 'bg-slate-200 text-slate-600' : 'bg-blue-600 hover:bg-blue-700 text-white font-semibold'}">
+                ${isCurrent ? 'Viewing' : 'View Year'}
+              </button>
+            </td>
+          </tr>
+        `;
+      }).join("");
+    }
+
+    function exportCSV() {
+      const yearEntries = getYearEntries(activeYear);
+      const header = "Date,Event,Volunteer Name,Start Time,End Time,Volunteer Hours\n";
+      const rows = yearEntries.map(e =>
+        [e.date, `"${(e.event || '').replace(/"/g, '""')}"`, `"${(e.name || '').replace(/"/g, '""')}"`, e.start, e.end, e.hours].join(",")
+      ).join("\n");
+      const blob = new Blob([header + rows], { type: "text/csv;charset=utf-8;" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `ruritan_${activeYear}_volunteer_hours.csv`;
+      a.click();
+    }
+
+    renderYearSelect();
+    renderAll();
+  </script>
+</body>
+</html>
