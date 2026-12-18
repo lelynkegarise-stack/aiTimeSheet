@@ -13,7 +13,7 @@
     <div class="max-w-6xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
       <div>
         <h1 class="text-xl font-bold tracking-tight">Ruritan Volunteer Tracker</h1>
-        <p class="text-xs text-blue-200">AI Timesheet Scanner • Multi-Year Archive • Q1–Q4 Summary</p>
+        <p class="text-xs text-blue-200">CSV Importer • AI Timesheet Scanner • Multi-Year Archive</p>
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
@@ -25,6 +25,10 @@
         <button onclick="openAddYearModal()" class="bg-blue-800 hover:bg-blue-700 text-sm px-3 py-1.5 rounded-lg font-medium border border-blue-600">
           + Add Year
         </button>
+        <label class="cursor-pointer bg-emerald-600 hover:bg-emerald-500 text-white text-sm px-3 py-1.5 rounded-lg font-semibold">
+          Import CSV
+          <input id="csvInput" type="file" accept=".csv,text/csv" class="hidden" onchange="handleCSVUpload(event)" />
+        </label>
         <button onclick="exportCSV()" class="bg-blue-700 hover:bg-blue-600 text-sm px-3 py-1.5 rounded-lg font-medium">
           Export CSV
         </button>
@@ -37,12 +41,15 @@
 
   <main class="max-w-6xl mx-auto px-4 py-6 space-y-6">
 
+    <!-- Status Banner for CSV / AI Actions -->
+    <div id="globalStatus" class="hidden text-sm rounded-lg p-3 border"></div>
+
     <!-- AI Photo Scanner Card -->
     <section class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
       <div class="flex flex-wrap items-center justify-between gap-4 mb-4">
         <div>
           <h2 class="text-lg font-semibold">Scan Paper Timesheet (<span id="scannerYearLabel">2026</span>)</h2>
-          <p class="text-sm text-slate-500">Upload or snap a photo of a handwritten sign-in sheet to auto-fill entries for the selected year.</p>
+          <p class="text-sm text-slate-500">Upload a photo of a handwritten sign-in sheet to auto-fill entries, or use <strong>Import CSV</strong> above to load your Google Sheet.</p>
         </div>
         <label class="cursor-pointer bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded-lg text-sm font-medium inline-flex items-center gap-2">
           <span>Choose / Take Photo</span>
@@ -52,7 +59,7 @@
 
       <div id="scannerStatus" class="hidden text-sm rounded-lg p-3 mb-4"></div>
 
-      <!-- Review Table (Human-in-the-loop before saving) -->
+      <!-- Review Table -->
       <div id="reviewContainer" class="hidden space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <h3 class="font-semibold text-sm text-slate-700">Review Scanned Rows (yellow = check value)</h3>
@@ -97,13 +104,18 @@
       <button id="tabYears" onclick="switchTab('years')" class="pb-2 text-sm font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-700">Years Archive</button>
     </div>
 
-    <!-- Search & Manual Add (hidden on Years Archive tab) -->
+    <!-- Search & Actions -->
     <div id="filterToolbar" class="flex flex-wrap items-center justify-between gap-3">
       <input id="searchInput" type="text" oninput="renderAll()" placeholder="Search volunteer, event, or date..."
              class="w-full sm:w-72 px-3 py-2 text-sm rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-blue-500" />
-      <button onclick="openManualEntry()" class="bg-slate-800 hover:bg-slate-700 text-white text-sm px-4 py-2 rounded-lg font-medium">
-        + Manual Entry
-      </button>
+      <div class="flex flex-wrap gap-2">
+        <button onclick="clearActiveYearData()" class="bg-white hover:bg-red-50 text-red-600 border border-red-200 text-sm px-3 py-2 rounded-lg font-medium">
+          Clear Year
+        </button>
+        <button onclick="openManualEntry()" class="bg-slate-800 hover:bg-slate-700 text-white text-sm px-4 py-2 rounded-lg font-medium">
+          + Manual Entry
+        </button>
+      </div>
     </div>
 
     <!-- Tab Panels -->
@@ -153,7 +165,6 @@
       </table>
     </section>
 
-    <!-- Years Archive Tab Panel -->
     <section id="panelYears" class="hidden bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
       <div class="p-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
         <div>
@@ -200,7 +211,7 @@
     <div class="bg-white rounded-xl max-w-sm w-full p-5 shadow-xl space-y-4">
       <h3 class="text-lg font-bold">Add a Year</h3>
       <p class="text-xs text-slate-600">
-        Enter a 4-digit year (for example, <code class="bg-slate-100 px-1 rounded">2025</code> or <code class="bg-slate-100 px-1 rounded">2024</code>) to start logging or viewing past records.
+        Enter a 4-digit year (e.g. <code class="bg-slate-100 px-1 rounded">2025</code> or <code class="bg-slate-100 px-1 rounded">2024</code>) to start logging or viewing past records.
       </p>
       <input id="newYearInput" type="number" min="2000" max="2100" placeholder="2025"
              class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
@@ -212,7 +223,6 @@
     </div>
   </div>
 
-  <!-- Datalist for known volunteer names -->
   <datalist id="rosterList"></datalist>
 
   <script>
@@ -232,44 +242,19 @@
       "Tracey Bowman", "Wade Clemm"
     ];
 
-    const STORAGE_KEY = "ruritan_entries_by_year_v1";
-    const LEGACY_STORAGE_KEY = "ruritan_2026_entries_v1";
-    const YEARS_KEY = "ruritan_tracked_years_v1";
-    const ACTIVE_YEAR_KEY = "ruritan_active_year_v1";
+    const STORAGE_KEY = "ruritan_clean_entries_by_year_v2";
+    const YEARS_KEY = "ruritan_clean_years_v2";
+    const ACTIVE_YEAR_KEY = "ruritan_clean_active_year_v2";
     const API_KEY_STORAGE = "ruritan_gemini_api_key";
 
-    const SAMPLE_DATA_BY_YEAR = {
-      "2026": [
-        { id: 1, date: "2026-01-14", event: "Setting up for meeting", name: "Chasity Long", start: "16:00", end: "17:30", hours: 1.50 },
-        { id: 2, date: "2026-01-14", event: "Setting up for meeting", name: "Lelyn Kegarise", start: "15:00", end: "17:30", hours: 2.50 },
-        { id: 3, date: "2026-01-14", event: "Setting up for meeting", name: "Amy Kegarise", start: "15:00", end: "17:30", hours: 2.50 },
-        { id: 4, date: "2026-01-24", event: "Floyd Davis Sale", name: "Dean Baker", start: "06:00", end: "13:20", hours: 7.33 },
-        { id: 5, date: "2026-02-13", event: "Bingo", name: "Brad Kegarise", start: "15:00", end: "22:00", hours: 7.00 },
-        { id: 6, date: "2026-06-20", event: "Carnival", name: "Amy Kegarise", start: "09:00", end: "23:30", hours: 14.50 }
-      ],
-      "2025": []
-    };
-
+    // Starts completely empty until you import a CSV, scan a photo, or add a manual entry
     function loadInitialData() {
-      let byYear = JSON.parse(localStorage.getItem(STORAGE_KEY));
-      if (!byYear) {
-        const legacy2026 = JSON.parse(localStorage.getItem(LEGACY_STORAGE_KEY));
-        byYear = {
-          ...SAMPLE_DATA_BY_YEAR,
-          ...(Array.isArray(legacy2026) ? { "2026": legacy2026 } : {})
-        };
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(byYear));
-      }
-
+      const byYear = JSON.parse(localStorage.getItem(STORAGE_KEY)) || { "2026": [] };
       const savedYears = JSON.parse(localStorage.getItem(YEARS_KEY)) || [];
-      const yearSet = new Set(["2026", "2025", ...savedYears, ...Object.keys(byYear)]);
+      const yearSet = new Set(["2026", ...savedYears, ...Object.keys(byYear)]);
       const years = Array.from(yearSet).sort((a, b) => Number(b) - Number(a));
-      localStorage.setItem(YEARS_KEY, JSON.stringify(years));
-
       const savedActive = localStorage.getItem(ACTIVE_YEAR_KEY);
       const activeYear = years.includes(savedActive) ? savedActive : "2026";
-      localStorage.setItem(ACTIVE_YEAR_KEY, activeYear);
-
       return { byYear, years, activeYear };
     }
 
@@ -295,6 +280,14 @@
       localStorage.setItem(ACTIVE_YEAR_KEY, activeYear);
       renderYearSelect();
       renderAll();
+    }
+
+    function showGlobalStatus(msg, type = "success") {
+      const el = document.getElementById("globalStatus");
+      el.classList.remove("hidden", "bg-emerald-50", "text-emerald-800", "border-emerald-200", "bg-red-50", "text-red-800", "border-red-200");
+      if (type === "success") el.classList.add("bg-emerald-50", "text-emerald-800", "border-emerald-200");
+      else el.classList.add("bg-red-50", "text-red-800", "border-red-200");
+      el.textContent = msg;
     }
 
     function renderYearSelect() {
@@ -337,12 +330,176 @@
         years.push(raw);
         years.sort((a, b) => Number(b) - Number(a));
       }
-      if (!byYear[raw]) {
-        byYear[raw] = [];
-      }
+      if (!byYear[raw]) byYear[raw] = [];
       activeYear = raw;
       closeAddYearModal();
       saveState();
+    }
+
+    function clearActiveYearData() {
+      if (!confirm(`Clear all entries for ${activeYear}?`)) return;
+      byYear[activeYear] = [];
+      saveState();
+      showGlobalStatus(`Cleared all entries for ${activeYear}.`, "success");
+    }
+
+    // ---- Smart CSV Parser & Importer ----
+    function parseCSVLine(line) {
+      const result = [];
+      let cur = "";
+      let inQuotes = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"' && inQuotes && line[i + 1] === '"') {
+          cur += '"';
+          i++;
+        } else if (ch === '"') {
+          inQuotes = !inQuotes;
+        } else if (ch === "," && !inQuotes) {
+          result.push(cur.trim());
+          cur = "";
+        } else {
+          cur += ch;
+        }
+      }
+      result.push(cur.trim());
+      return result;
+    }
+
+    function normalizeDate(raw) {
+      if (!raw) return "";
+      const s = raw.trim();
+      // Already YYYY-MM-DD
+      if (/^\d{4}-\d{1,2}-\d{1,2}$/.test(s)) {
+        const [y, m, d] = s.split("-");
+        return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+      }
+      // M/D/YYYY or M/D/YY
+      const match = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+      if (match) {
+        let [, m, d, y] = match;
+        if (y.length === 2) y = "20" + y;
+        return `${y}-${m.padStart(2, "0")}-${d.padStart(2, "0")}`;
+      }
+      return s;
+    }
+
+    function normalizeTime(raw) {
+      if (!raw) return "";
+      const s = raw.trim().toUpperCase();
+      // 12-hour format: 4:00 PM or 4:00:00 PM
+      const m12 = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?\s*(AM|PM)$/);
+      if (m12) {
+        let h = Number(m12[1]);
+        const min = m12[2];
+        const ampm = m12[3];
+        if (ampm === "PM" && h < 12) h += 12;
+        if (ampm === "AM" && h === 12) h = 0;
+        return `${String(h).padStart(2, "0")}:${min}`;
+      }
+      // 24-hour format: 16:00 or 16:00:00
+      const m24 = s.match(/^(\d{1,2}):(\d{2})(?::\d{2})?$/);
+      if (m24) {
+        return `${m24[1].padStart(2, "0")}:${m24[2]}`;
+      }
+      return "";
+    }
+
+    function handleCSVUpload(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const text = e.target.result;
+          const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+          if (lines.length < 2) {
+            showGlobalStatus("CSV file appears to be empty.", "error");
+            return;
+          }
+
+          const headers = parseCSVLine(lines[0]).map(h => h.toLowerCase());
+          const findCol = (keywords) => headers.findIndex(h => keywords.some(k => h.includes(k)));
+
+          const dateIdx = findCol(["date"]);
+          const eventIdx = findCol(["event"]);
+          const nameIdx = findCol(["volunteer name", "volunteer", "name"]);
+          const startIdx = findCol(["start"]);
+          const endIdx = findCol(["end"]);
+          const hoursIdx = findCol(["hour"]); // matches "Volunteer hours" and "Voluneer hours"
+
+          if (dateIdx === -1 && nameIdx === -1) {
+            showGlobalStatus("Could not find Date or Volunteer Name columns in CSV header.", "error");
+            return;
+          }
+
+          let importedCount = 0;
+          const touchedYears = new Set();
+
+          for (let i = 1; i < lines.length; i++) {
+            const cols = parseCSVLine(lines[i]);
+            const rawDate = dateIdx >= 0 ? cols[dateIdx] : "";
+            const evt = eventIdx >= 0 ? cols[eventIdx] : "";
+            const name = nameIdx >= 0 ? cols[nameIdx] : "";
+            const rawStart = startIdx >= 0 ? cols[startIdx] : "";
+            const rawEnd = endIdx >= 0 ? cols[endIdx] : "";
+            const rawHours = hoursIdx >= 0 ? cols[hoursIdx] : "";
+
+            // Skip completely blank rows
+            if (!rawDate && !evt && !name) continue;
+
+            const normDate = normalizeDate(rawDate);
+            const normStart = normalizeTime(rawStart);
+            const normEnd = normalizeTime(rawEnd);
+
+            let hrs = parseFloat(rawHours);
+            if (isNaN(hrs)) {
+              hrs = calcHours(normStart, normEnd);
+            }
+
+            const entryYear = (normDate && /^\d{4}/.test(normDate)) ? normDate.slice(0, 4) : activeYear;
+            if (!years.includes(entryYear)) {
+              years.push(entryYear);
+              years.sort((a, b) => Number(b) - Number(a));
+            }
+            if (!byYear[entryYear]) byYear[entryYear] = [];
+
+            byYear[entryYear].push({
+              id: Date.now() + Math.random(),
+              date: normDate,
+              event: evt,
+              name: name,
+              start: normStart || rawStart,
+              end: normEnd || rawEnd,
+              hours: Number(hrs.toFixed(2))
+            });
+
+            touchedYears.add(entryYear);
+            importedCount++;
+          }
+
+          event.target.value = "";
+          if (importedCount === 0) {
+            showGlobalStatus("No valid volunteer rows found in CSV.", "error");
+            return;
+          }
+
+          // Switch to the year with newly imported data if active year is empty
+          if (getYearEntries(activeYear).length === 0 && touchedYears.size > 0) {
+            activeYear = Array.from(touchedYears).sort((a, b) => Number(b) - Number(a))[0];
+          }
+
+          saveState();
+          showGlobalStatus(
+            `Imported ${importedCount} rows across year(s): ${Array.from(touchedYears).sort().join(", ")}.`,
+            "success"
+          );
+        } catch (err) {
+          showGlobalStatus("Failed to parse CSV: " + err.message, "error");
+        }
+      };
+      reader.readAsText(file);
     }
 
     function calcHours(start, end) {
@@ -449,7 +606,7 @@ Return ONLY a valid JSON array. No markdown, no extra text.
 
         renderReviewTable();
         document.getElementById("reviewContainer").classList.remove("hidden");
-        showStatus(`Found ${reviewedRows.length} rows. Please verify any highlighted cells before saving to ${activeYear}.`, "success");
+        showStatus(`Found ${reviewedRows.length} rows. Please verify any highlighted cells before saving.`, "success");
       } catch (err) {
         showStatus("Error scanning photo: " + err.message, "error");
       }
@@ -574,7 +731,7 @@ Return ONLY a valid JSON array. No markdown, no extra text.
         `${e.date} ${e.event} ${e.name}`.toLowerCase().includes(q)
       );
 
-      // Quarter summary cards for active year
+      // Quarter summary cards
       const qTotals = [0, 0, 0, 0];
       let yearTotal = 0;
       yearEntries.forEach(e => {
@@ -611,7 +768,7 @@ Return ONLY a valid JSON array. No markdown, no extra text.
             </td>
           </tr>
         `).join("")
-        : `<tr><td colspan="7" class="p-6 text-center text-slate-400">No entries logged for ${activeYear} yet.</td></tr>`;
+        : `<tr><td colspan="7" class="p-8 text-center text-slate-400">No entries yet for ${activeYear}. Click <strong>Import CSV</strong> above to upload your Google Sheet export.</td></tr>`;
 
       // Leaderboard
       const byVol = {};
